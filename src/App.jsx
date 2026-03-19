@@ -254,39 +254,17 @@ function CustomerView({ today, zones, products, openDays, bookings, setBookings 
     const freeAfter = openDays[selDate].slots.filter(s=>!updDay.map(b=>b.time).includes(s)).length;
     if (WEBHOOK_URL!=="YOUR_WEBHOOK_URL") {
       try {
-        // ใช้ Claude API เป็น proxy เพื่อส่งข้อมูลไป Google Apps Script
-        // (Artifacts sandbox block direct fetch → ต้องส่งผ่าน Claude)
-        const claudePrompt = `คุณเป็น HTTP proxy helper
-ส่ง GET request ไปที่ URL นี้และตอบกลับเฉพาะ JSON response เท่านั้น ไม่มีข้อความอื่น:
-
-URL: ${WEBHOOK_URL}?action=book&${Object.entries(payload).map(([k,v])=>`${encodeURIComponent(k)}=${encodeURIComponent(typeof v==="object"?JSON.stringify(v):v)}`).join("&")}
-
-ตอบเป็น JSON เท่านั้น เช่น: {"success":true,"jobId":"ALN-xxx","docUrl":"https://..."}`;
-
-        const claudeRes = await fetch("https://api.anthropic.com/v1/messages", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            model: "claude-sonnet-4-20250514",
-            max_tokens: 500,
-            tools: [{ type: "web_search_20250305", name: "web_search" }],
-            messages: [{ role: "user", content: claudePrompt }],
-          }),
-        });
-        const claudeData = await claudeRes.json();
-        const text = (claudeData.content||[]).filter(b=>b.type==="text").map(b=>b.text).join("").trim();
-        try {
-          const clean = text.replace(/```json|```/g,"").trim();
-          const json  = JSON.parse(clean);
-          if (json.success) {
-            setSuccess({ ...payload, remaining:freeAfter, jobId:json.jobId||"ALN-OK", docUrl:json.docUrl||null });
-          } else {
-            setSendErr("⚠️ " + (json.error||"บันทึกไม่สำเร็จ"));
-            setSuccess({ ...payload, remaining:freeAfter });
-          }
-        } catch {
-          // Claude ตอบกลับมาแต่ parse ไม่ได้ → ถือว่าสำเร็จ (GAS น่าจะบันทึกแล้ว)
-          setSuccess({ ...payload, remaining:freeAfter, jobId:"ALN-OK", docUrl:null });
+        // ส่งตรงไป Google Apps Script ผ่าน GET + query string (ใช้ได้บน Vercel จริง)
+        const qs = Object.entries(payload)
+          .map(([k,v]) => `${encodeURIComponent(k)}=${encodeURIComponent(typeof v==="object"?JSON.stringify(v):v)}`)
+          .join("&");
+        const res  = await fetch(`${WEBHOOK_URL}?action=book&${qs}`);
+        const json = await res.json();
+        if (json.success) {
+          setSuccess({ ...payload, remaining:freeAfter, jobId:json.jobId||"ALN-OK", docUrl:json.docUrl||null });
+        } else {
+          setSendErr("⚠️ " + (json.error||"บันทึกไม่สำเร็จ"));
+          setSuccess({ ...payload, remaining:freeAfter });
         }
       } catch(err) {
         setSendErr("⚠️ เชื่อมต่อไม่ได้: "+err.message);
